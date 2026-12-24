@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TESSAT</title>
+<style>
+:root{color-scheme:light dark;--acc:#0a7a55}
+*{box-sizing:border-box}
+body{font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:auto;padding:16px}
+h1{color:var(--acc);margin:0}
+input,select,textarea,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #8886;max-width:100%}
+button{cursor:pointer}
+.ust,.grid,form{display:grid;gap:10px}
+.ust{margin:12px 0}
+.grid{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+article{border:1px solid #8886;border-radius:10px;padding:12px;overflow-wrap:anywhere}
+article img{width:100%;height:160px;object-fit:cover;border-radius:8px}
+dialog{width:min(420px,92vw);border-radius:12px}
+</style>
+</head>
+<body>
+<h1>TESSAT</h1>
+<div class="ust">
+<input id="ara" placeholder="İlan veya şehir ara" aria-label="Ara">
+<select id="filtre" aria-label="Kategori"><option value="">Tüm kategoriler</option></select>
+<button id="ver">+ İlan ver</button>
+<button id="hesap">Giriş / Üye ol</button>
+</div>
+<p id="durum"></p>
+<div class="grid" id="liste"></div>
+
+<dialog id="giris"><form id="gForm">
+<h2>Hesap</h2>
+<input id="eposta" type="email" required placeholder="E-posta" aria-label="E-posta">
+<input id="sifre" type="password" required minlength="8" placeholder="Şifre (en az 8 karakter)" aria-label="Şifre">
+<button value="gir">Giriş yap</button><button value="uye">Üye ol</button>
+<button type="button" data-kapat>Kapat</button><p id="gMesaj"></p>
+</form></dialog>
+
+<dialog id="yeni"><form id="iForm">
+<h2>Yeni ilan</h2>
+<input id="baslik" required minlength="3" maxlength="100" placeholder="Başlık" aria-label="Başlık">
+<select id="kategori" aria-label="Kategori"></select>
+<input id="fiyat" type="number" min="0" required placeholder="Fiyat (TL)" aria-label="Fiyat">
+<input id="sehir" required maxlength="40" placeholder="Şehir" aria-label="Şehir">
+<input id="telefon" type="tel" required minlength="10" maxlength="20" placeholder="Telefon (ilanda görünür)" aria-label="Telefon">
+<textarea id="aciklama" rows="3" maxlength="2000" placeholder="Açıklama" aria-label="Açıklama"></textarea>
+<input id="foto" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Fotoğraf">
+<button id="gonder">Onaya gönder</button><button type="button" data-kapat>Kapat</button><p id="iMesaj"></p>
+</form></dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Supabase > Project Settings > API bölümünden alın.
+// Yalnızca anon / publishable anahtarı yazın. service_role veya secret anahtarı ASLA yazmayın.
+const URL_ = "BURAYA_PROJE_URL";
+const ANAHTAR = "BURAYA_ANON_ANAHTAR";
+
+const $ = id => document.getElementById(id);
+const el = (t, m) => { const e = document.createElement(t); e.textContent = m ?? ""; return e; };
+let db, kullanici = null, yonetici = false, ilanlar = [];
+
+for (const k of ["Emlak","Vasıta","Elektronik","Ev eşyası"]) { $("filtre").append(el("option", k)); $("kategori").append(el("option", k)); }
+document.querySelectorAll("[data-kapat]").forEach(b => b.onclick = () => b.closest("dialog").close());
+
+async function yukle() {
+  const { data, error } = await db.from("ilanlar").select("*").order("created_at", { ascending: false }).limit(100);
+  if (error) { $("durum").textContent = "İlanlar yüklenemedi: " + error.message; return; }
+  ilanlar = data; ciz();
+}
+function ciz() {
+  const q = $("ara").value.toLocaleLowerCase("tr-TR"), k = $("filtre").value;
+  const l = ilanlar.filter(i => (!k || i.kategori === k) && (i.baslik + " " + i.sehir).toLocaleLowerCase("tr-TR").includes(q));
+  $("durum").textContent = l.length ? "" : "Henüz ilan yok.";
+  $("liste").replaceChildren(...l.map(kart));
+}
+function kart(i) {
+  const a = el("article");
+  if (i.foto) { const r = el("img"); r.src = db.storage.from("fotolar").getPublicUrl(i.foto).data.publicUrl; r.alt = i.baslik; a.append(r); }
+  a.append(el("h3", i.baslik), el("p", i.kategori + " · " + i.sehir), el("strong", Number(i.fiyat).toLocaleString("tr-TR") + " TL"), el("p", i.aciklama), el("p", "Tel: " + i.telefon));
+  if (!i.onayli) a.append(el("p", "⏳ Onay bekliyor"));
+  if (yonetici && !i.onayli) {
+    const b = el("button", "Onayla");
+    b.onclick = async () => { const { error } = await db.from("ilanlar").update({ onayli: true }).eq("id", i.id); if (error) alert(error.message); yukle(); };
+    a.append(b);
+  }
+  if (kullanici && (yonetici || kullanici.id === i.user_id)) {
+    const s = el("button", "Sil");
+    s.onclick = async () => {
+      if (!confirm("İlan silinsin mi?")) return;
+      const { error } = await db.from("ilanlar").delete().eq("id", i.id);
+      if (error) alert(error.message); else if (i.foto) await db.storage.from("fotolar").remove([i.foto]);
+      yukle();
+    };
+    a.append(s);
+  }
+  return a;
+}
+async function oturum(s) {
+  kullanici = s?.user ?? null; yonetici = false;
+  if (kullanici) yonetici = (await db.rpc("yonetici_mi")).data === true;
+  $("hesap").textContent = kullanici ? "Çıkış yap" : "Giriş / Üye ol";
+  yukle();
+}
+
+$("ara").oninput = ciz; $("filtre").onchange = ciz;
+$("hesap").onclick = () => kullanici ? db.auth.signOut() : $("giris").showModal();
+$("ver").onclick = () => $(kullanici ? "yeni" : "giris").showModal();
+
+$("gForm").onsubmit = async e => {
+  e.preventDefault();
+  const bilgi = { email: $("eposta").value, password: $("sifre").value };
+  const uye = e.submitter?.value === "uye";
+  const { data, error } = uye ? await db.auth.signUp(bilgi) : await db.auth.signInWithPassword(bilgi);
+  if (error) $("gMesaj").textContent = error.message;
+  else if (!data.session) $("gMesaj").textContent = "E-postanıza gelen onay bağlantısına tıklayın.";
+  else { $("gForm").reset(); $("giris").close(); }
+};
+$("iForm").onsubmit = async e => {
+  e.preventDefault();
+  $("gonder").disabled = true; $("iMesaj").textContent = "Gönderiliyor...";
+  try {
+    const i = {};
+    for (const k of ["baslik","kategori","fiyat","sehir","telefon","aciklama"]) i[k] = $(k).value.trim();
+    const d = $("foto").files[0];
+    if (d) {
+      i.foto = kullanici.id + "/" + crypto.randomUUID();
+      const { error } = await db.storage.from("fotolar").upload(i.foto, d, { contentType: d.type });
+      if (error) throw error;
+    }
+    const { error } = await db.from("ilanlar").insert(i);
+    if (error) throw error;
+    $("iForm").reset(); $("iMesaj").textContent = ""; $("yeni").close(); yukle();
+  } catch (x) { $("iMesaj").textContent = "Gönderilemedi: " + x.message; }
+  $("gonder").disabled = false;
+};
+
+if (URL_.startsWith("https://")) {
+  db = supabase.createClient(URL_, ANAHTAR);
+  db.auth.onAuthStateChange((_, s) => setTimeout(() => oturum(s), 0));
+} else {
+  $("durum").textContent = "Kurulum eksik: proje URL'si ve anahtarı girilmemiş.";
+  $("ver").disabled = $("hesap").disabled = true;
+}
+</script>
+</body>
+</html>
