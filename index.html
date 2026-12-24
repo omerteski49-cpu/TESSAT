@@ -61,8 +61,7 @@ const $ = id => document.getElementById(id);
 const el = (t, m) => { const e = document.createElement(t); e.textContent = m ?? ""; return e; };
 let db, kullanici = null, yonetici = false, ilanlar = [];
 for (const k of ["Elektronik","Ev eşyası"]) { $("filtre").append(el("option", k)); $("kategori").append(el("option", k)); }
-document.querySelectorAll("[data-kapat]
-                          ").forEach(b => b.onclick = () => b.closest("dialog").close());
+document.querySelectorAll("[data-kapat]").forEach(b => b.onclick = () => b.closest("dialog").close());
 
 async function yukle() {
   const { data, error } = await db.from("ilanlar").select("*").order("created_at", { ascending: false }).limit(100);
